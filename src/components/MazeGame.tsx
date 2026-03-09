@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Trophy, Clock, Play, RotateCcw } from 'lucide-react';
+import { Trophy, Clock, Play, RotateCcw, Pause } from 'lucide-react';
 
-// Maze Generator using Recursive Backtracking
-// Ensures a perfect maze (no loops, one path between any two points)
+// Maze Generator using Randomized Prim's Algorithm
+// Generates complex mazes with many short branching dead ends
 const generateMaze = (width: number, height: number) => {
     // Initialize grid with walls
     const grid = Array(height).fill(null).map(() => Array(width).fill(1));
@@ -21,26 +21,51 @@ const generateMaze = (width: number, height: number) => {
         return y > 0 && y < height - 1 && x > 0 && x < width - 1;
     };
 
-    const carve = (y: number, x: number) => {
-        grid[y][x] = 0; // 0 represents open path
-
-        // Shuffle directions for randomized carving
-        const shuffledDirs = dirs.sort(() => Math.random() - 0.5);
-
-        for (const [dy, dx] of shuffledDirs) {
-            const ny = y + dy;
-            const nx = x + dx;
-
-            if (isValid(ny, nx) && grid[ny][nx] === 1) {
-                // Carve through the wall between current and next cell
-                grid[y + dy / 2][x + dx / 2] = 0;
-                carve(ny, nx);
-            }
-        }
-    };
+    // Randomized Prim's Algorithm
+    const walls: { y: number, x: number, py: number, px: number }[] = [];
 
     // Start carving from top-left (1, 1)
-    carve(1, 1);
+    grid[1][1] = 0;
+
+    for (const [dy, dx] of dirs) {
+        if (isValid(1 + dy, 1 + dx)) {
+            walls.push({ y: 1 + dy, x: 1 + dx, py: 1, px: 1 });
+        }
+    }
+
+    while (walls.length > 0) {
+        const randomIndex = Math.floor(Math.random() * walls.length);
+        const { y, x, py, px } = walls[randomIndex];
+        walls.splice(randomIndex, 1);
+
+        if (grid[y][x] === 1) {
+            // Carve through the wall and the new cell
+            grid[y][x] = 0;
+            grid[(y + py) / 2][(x + px) / 2] = 0;
+
+            for (const [dy, dx] of dirs) {
+                const ny = y + dy;
+                const nx = x + dx;
+                if (isValid(ny, nx) && grid[ny][nx] === 1) {
+                    walls.push({ y: ny, x: nx, py: y, px: x });
+                }
+            }
+        }
+    }
+
+    // Create some loops by randomly removing a few walls
+    const numLoops = Math.floor((width * height) * 0.02);
+    for (let i = 0; i < numLoops; i++) {
+        const ry = Math.floor(Math.random() * (height - 2)) + 1;
+        const rx = Math.floor(Math.random() * (width - 2)) + 1;
+        if (grid[ry][rx] === 1) {
+            const horiz = grid[ry][rx - 1] === 0 && grid[ry][rx + 1] === 0;
+            const vert = grid[ry - 1][rx] === 0 && grid[ry + 1][rx] === 0;
+            if (horiz !== vert) {
+                grid[ry][rx] = 0;
+            }
+        }
+    }
 
     // Ensure start and end are open
     grid[1][1] = 0;
@@ -49,7 +74,7 @@ const generateMaze = (width: number, height: number) => {
     return grid;
 };
 
-type GameState = 'start' | 'playing' | 'animating' | 'won' | 'gameover';
+type GameState = 'start' | 'playing' | 'animating' | 'paused' | 'won' | 'gameover';
 
 interface Position {
     x: number;
@@ -57,8 +82,8 @@ interface Position {
 }
 
 export default function MazeGame() {
-    const MAZE_WIDTH = 35; // Must be odd
-    const MAZE_HEIGHT = 35; // Must be odd
+    const MAZE_WIDTH = 55; // Must be odd
+    const MAZE_HEIGHT = 55; // Must be odd
     const TIME_LIMIT = 180; // 3 minutes in seconds
 
     const [maze, setMaze] = useState<number[][]>([]);
@@ -67,6 +92,14 @@ export default function MazeGame() {
     const [gameState, setGameState] = useState<GameState>('start');
     const [timeLeft, setTimeLeft] = useState(TIME_LIMIT);
     const [score, setScore] = useState(0);
+
+    const togglePause = useCallback(() => {
+        setGameState(prev => {
+            if (prev === 'playing') return 'paused';
+            if (prev === 'paused') return 'playing';
+            return prev;
+        });
+    }, []);
 
     const timerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -127,9 +160,18 @@ export default function MazeGame() {
 
     // Handle Player Movement
     useEffect(() => {
-        if (gameState !== 'playing') return;
+        if (gameState !== 'playing' && gameState !== 'paused') return;
 
         const handleKeyDown = (e: KeyboardEvent) => {
+            // Check for pause toggle
+            if (e.key.toLowerCase() === 'p' || e.key === ' ') {
+                e.preventDefault();
+                togglePause();
+                return;
+            }
+
+            if (gameState !== 'playing') return;
+
             // Prevent default scrolling for arrow keys
             if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
                 e.preventDefault();
@@ -168,7 +210,7 @@ export default function MazeGame() {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [gameState, maze]);
+    }, [gameState, maze, togglePause]);
 
     // Format time (MM:SS)
     const formatTime = (seconds: number) => {
@@ -192,6 +234,14 @@ export default function MazeGame() {
                 </h1>
 
                 <div className="flex items-center space-x-2">
+                    <button
+                        onClick={togglePause}
+                        disabled={gameState !== 'playing' && gameState !== 'paused'}
+                        className={`p-1.5 md:p-2 rounded-full transition-colors ${gameState === 'playing' || gameState === 'paused' ? 'hover:bg-neutral-800 text-neutral-300 hover:text-white' : 'text-neutral-700 cursor-not-allowed'}`}
+                        title={gameState === 'paused' ? "Resume Game (P/Space)" : "Pause Game (P/Space)"}
+                    >
+                        {gameState === 'paused' ? <Play className="w-5 h-5 text-cyan-500" /> : <Pause className="w-5 h-5" />}
+                    </button>
                     <Clock className={`w-5 h-5 ${timeLeft < 30 ? 'text-rose-500 animate-pulse' : 'text-cyan-500'}`} />
                     <span className={`text-xl font-mono font-bold w-16 text-right ${timeLeft < 30 ? 'text-rose-500' : 'text-neutral-200'}`}>
                         {formatTime(timeLeft)}
@@ -259,6 +309,22 @@ export default function MazeGame() {
                 </div>
 
                 {/* Overlays for Game States */}
+                {gameState === 'paused' && (
+                    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-neutral-950/95 backdrop-blur-sm rounded-xl animate-in fade-in duration-300">
+                        <h2 className="text-4xl md:text-6xl font-black text-white tracking-widest mb-6 drop-shadow-lg opacity-80">
+                            PAUSED
+                        </h2>
+                        <p className="text-neutral-400 mb-8 font-medium">Press <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">P</kbd> or <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">SPACE</kbd> to resume</p>
+                        <button
+                            onClick={togglePause}
+                            className="group flex items-center space-x-2 px-8 py-4 bg-cyan-600/20 hover:bg-cyan-500/30 text-cyan-400 rounded-full transition-all hover:scale-105 active:scale-95 border border-cyan-500/30 hover:border-cyan-400/60"
+                        >
+                            <Play className="w-6 h-6" />
+                            <span className="font-bold tracking-widest text-lg">RESUME</span>
+                        </button>
+                    </div>
+                )}
+
                 {gameState === 'won' && (
                     <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-neutral-950/80 backdrop-blur-sm rounded-xl animate-in fade-in duration-500">
                         <h2 className="text-4xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-br from-green-400 to-emerald-600 mb-6 drop-shadow-lg">
@@ -299,7 +365,8 @@ export default function MazeGame() {
                 Use <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">↑</kbd>
                 <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">↓</kbd>
                 <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">←</kbd>
-                <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">→</kbd> to navigate to the bottom right
+                <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">→</kbd> to navigate.
+                <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans/ml-2">P</kbd> or <kbd className="px-2 py-1 mx-1 bg-neutral-800 rounded border border-neutral-700 text-neutral-300 font-sans">SPACE</kbd> to Pause.
             </p>
 
         </div>
